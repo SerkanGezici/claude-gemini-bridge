@@ -187,7 +187,14 @@ export const EXCEL_PS = readFileSync(EXCEL_PS1, 'utf8');
  * kullanılmaz: Kaspersky davranış analizi bunu PDM:Trojan.Win32.Generic sayıp node.exe'yi öldürdü.
  */
 export function psArgs(warm) {
-    const file = process.platform === 'win32' ? EXCEL_PS1 : execFileSync('wslpath', ['-w', EXCEL_PS1]).toString().trim();
+    let file = EXCEL_PS1;
+    // WSL: powershell.exe needs the Windows path. Elsewhere (plain Linux, CI) there is no wslpath and no Excel.
+    if (process.platform !== 'win32') {
+        try {
+            file = execFileSync('wslpath', ['-w', EXCEL_PS1]).toString().trim();
+        }
+        catch { /* not WSL */ }
+    }
     return ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file, ...(warm ? ['-Warm'] : [])];
 }
 export function runExcelPs(job, exe = 'powershell.exe') {
