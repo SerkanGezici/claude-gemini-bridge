@@ -369,6 +369,17 @@ describe('TOOLREF-1 toolResultText', () => {
   });
 });
 
+describe('TOOLSEARCH-GUESS-1 eşleşmeyen ToolSearch', () => {
+  it('uydurma adla boş dönen aramaya anahtar kelime ipucu ekler, diğer sonuçlara eklemez', async () => {
+    const { toolResultText, TOOLSEARCH_RETRY_HINT } = await import('../../src/tool-mapper.js');
+    const miss = 'No matching deferred tools found. Note: these configured MCP servers failed to connect';
+    expect(toolResultText(miss)).toContain(TOOLSEARCH_RETRY_HINT);
+    expect(toolResultText([{ type: 'text', text: miss }])).toContain('"outlook mail"');
+    expect(toolResultText([{ type: 'tool_reference', tool_name: 'mcp__outlook-win__list_mail' }])).not.toContain('Hint:');
+    expect(toolResultText('ok')).toBe('ok');
+  });
+});
+
 describe('sanitizeSchema — dizi type (BROWSER-1, claude-in-chrome form_input)', () => {
   it('çoklu tip anyOf olur; null nullable olur; tek tip düzleşir; istek düşmez', () => {
     const s = sanitizeSchema({
@@ -383,5 +394,29 @@ describe('sanitizeSchema — dizi type (BROWSER-1, claude-in-chrome form_input)'
     expect(s.properties!.maybe).toEqual({ type: 'STRING', nullable: true });
     expect(s.properties!.only).toEqual({ type: 'STRING', nullable: true });
     expect(sanitizeSchema({ type: 7 })).toEqual({ type: 'STRING' }); // bozuk şema istisna atmaz
+  });
+});
+
+describe('sanitizeSchema — string|array + items (OUTLOOK-SCHEMA-1, outlook send_mail to/cc/bcc)', () => {
+  it('items yalnız ARRAY dalında kalır; STRING dalına items gitmez', () => {
+    const s = sanitizeSchema({
+      type: 'object',
+      properties: { to: { type: ['string', 'array'], items: { type: 'string' } } },
+    });
+    expect(s.properties!.to).toEqual({ anyOf: [{ type: 'STRING' }, { type: 'ARRAY', items: { type: 'STRING' } }] });
+  });
+});
+
+describe('ACTIVE-WIN-1 tarayıcı penceresi sorulunca web_search yok', () => {
+  it('son kullanıcı sözü tarayıcı penceresiyse true; araç sonucu ve hatırlatma atlanır', async () => {
+    const { asksAboutBrowserWindow, toGeminiFunctionDeclarations } = await import('../../src/tool-mapper.js');
+    const ask = { role: 'user', content: [{ type: 'text', text: '<system-reminder>x</system-reminder>' }, { type: 'text', text: '[Etkin pencere] uygulama: chrome · başlık: Hepsiburada - Google Chrome\n\nbu siteden bul' }] };
+    const result = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', content: 'ok' }] };
+    expect(asksAboutBrowserWindow([ask])).toBe(true);
+    expect(asksAboutBrowserWindow([ask, { role: 'assistant', content: [] }, result])).toBe(true);
+    expect(asksAboutBrowserWindow([ask, { role: 'assistant', content: [] }, { role: 'user', content: 'dolar kuru kaç' }])).toBe(false);
+    expect(asksAboutBrowserWindow([{ role: 'user', content: '[Etkin pencere] uygulama: WINWORD · başlık: teklif.docx' }])).toBe(false);
+    const tools = [{ name: 'Read', description: 'r', input_schema: { type: 'object', properties: {} } }];
+    expect(toGeminiFunctionDeclarations(tools as never, { includeWebSearch: false }).map((d) => d.name)).not.toContain('web_search');
   });
 });

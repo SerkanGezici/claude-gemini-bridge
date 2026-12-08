@@ -3,8 +3,8 @@ import { describe, it, expect } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { DOCENV_REQUIREMENTS, docenvReady, pythonSupported, systemPythonCandidates } from '../../src/docenv.js';
-import { docenvPython } from '../../src/paths.js';
+import { DOCENV_REQUIREMENTS, VISION_MODEL_SHA256, VISION_REQUIREMENTS, docenvReady, pythonSupported, systemPythonCandidates, visionReady } from '../../src/docenv.js';
+import { docenvPython, visionModelPath } from '../../src/paths.js';
 
 function fakeEnv(marker?: string): string {
   const dir = mkdtempSync(join(tmpdir(), 'docenv-'));
@@ -30,6 +30,29 @@ describe('docenvReady', () => {
   });
   it('openpyxl 3.1.2 sabitlenmez (Excel onarım hatası)', () => {
     expect(DOCENV_REQUIREMENTS).toContain('openpyxl==3.1.5');
+  });
+});
+
+describe('visionReady (ADR-0007)', () => {
+  const withVision = (stamp: string | null, model: boolean): string => {
+    const dir = fakeEnv(DOCENV_REQUIREMENTS.join(' '));
+    if (model) { mkdirSync(join(dir, 'models'), { recursive: true }); writeFileSync(visionModelPath(dir), 'x'); }
+    if (stamp !== null) writeFileSync(join(dir, '.bridge-vision'), stamp);
+    return dir;
+  };
+  const stamp = [...VISION_REQUIREMENTS, VISION_MODEL_SHA256].join(' ');
+  it('belge araçları hazır, fotoğraf araçları yokken belge araçları açık kalır', () => {
+    const dir = withVision(null, false);
+    expect(docenvReady(dir)).toBe(true);
+    expect(visionReady(dir)).toBe(false);
+  });
+  it('işaret güncel ve model yerindeyse true; model yoksa ya da sürüm değiştiyse false', () => {
+    expect(visionReady(withVision(stamp, true))).toBe(true);
+    expect(visionReady(withVision(stamp, false))).toBe(false);
+    expect(visionReady(withVision('mediapipe==0.1', true))).toBe(false);
+  });
+  it('fotoğraf paketleri belge gereksinim listesine girmez (girse eski kurulumda belge araçları kapanırdı)', () => {
+    expect(DOCENV_REQUIREMENTS.some((r) => r.startsWith('mediapipe'))).toBe(false);
   });
 });
 

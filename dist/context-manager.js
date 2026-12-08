@@ -108,5 +108,37 @@ export function reportedInputTokens(messages, compactAt = getConfig().compactAtT
     const est = estimateMessageTokens(messages);
     if (compactAt <= 0 || compactAt >= CLAUDE_AUTO_COMPACT_TRIGGER_TOKENS)
         return est;
-    return Math.round(est * (CLAUDE_AUTO_COMPACT_TRIGGER_TOKENS / compactAt));
+    return Math.round(compactableMessageTokens(messages) * (CLAUDE_AUTO_COMPACT_TRIGGER_TOKENS / compactAt));
+}
+// COMPACT-EST-1: Claude Code her istekte bağlamı yeniden ekler: role:"system"
+// mesajları (ertelenmiş araç/beceri/ajan listesi, hook çıktıları; ~39K kr) ve
+// <system-reminder> blokları (CLAUDE.md, özetlemeden sonra geri eklenen dosyalar).
+// Özetleme bunları küçültemez; sayılırlarsa özetlemeden hemen sonra yeniden
+// tetiklenir (canlı: 2 Excel incelemesi = 2 özetleme). Tetik yalnız bunları sayar.
+const isReinjected = (text) => text.trimStart().startsWith('<system-reminder>');
+export function compactableMessageTokens(messages) {
+    let total = 0;
+    for (const msg of messages) {
+        if (msg.role === 'system')
+            continue;
+        if (typeof msg.content === 'string') {
+            if (!isReinjected(msg.content))
+                total += estimateTokens(msg.content);
+        }
+        else {
+            for (const block of msg.content) {
+                if (block.type === 'text' && isReinjected(block.text))
+                    continue;
+                total += estimateBlockTokens(block);
+            }
+        }
+        total += 4;
+    }
+    return total;
+}
+/** Gemini'ye turn olarak giden mesajların tahmini. role:"system" mesajları
+ *  systemInstruction'a taşındığı (transformer.buildSystemPrompt) ve orada
+ *  sayıldığı için burada sayılmaz — şerit kararında çift sayımı önler. */
+export function turnMessageTokens(messages) {
+    return estimateMessageTokens(messages.filter((m) => m.role !== 'system'));
 }

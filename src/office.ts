@@ -3,7 +3,8 @@
 // değer + biçim farkı). İş `assets/office_tools.py`'de, docenv Python'u ile koşar.
 // Bağımlılıksız (MCP SDK yok). Giriş noktası: office-mcp.ts (stdio döngüsü).
 import { spawn } from 'child_process';
-import { OFFICE_TOOLS_PY, docenvPython } from './paths.js';
+import { IMAGE_TOOLS_PY, OFFICE_TOOLS_PY, docenvPython, visionModelPath } from './paths.js';
+import { visionReady } from './docenv.js';
 
 const TOOL_TIMEOUT_MS = 120_000;
 const MAX_OUTPUT = 60_000;
@@ -39,6 +40,34 @@ export const OFFICE_TOOLS = [
   },
 ];
 
+// ADR-0007: region photo edit with a local segmentation model; listed only when the vision tools are installed.
+export const IMAGE_REGIONS = ['hair', 'skin', 'face', 'clothes', 'background'];
+export const IMAGE_TOOL = {
+  name: 'image_mask_edit',
+  description:
+    'Recolor one region of a PHOTO OF PEOPLE, found by a local segmentation model: hair, skin, face, clothes or background ' +
+    '(e.g. "make the hair blonde", "make the shirt red", "make the background white"). Light and texture are kept; only that ' +
+    'region changes. Writes a NEW file next to the original (<name>_duzenlendi.<ext>) unless output is given; the original is ' +
+    'never changed. Never recolor regions yourself with pixel colour thresholds: they hit eyes, brows, lips and background too. ' +
+    'After it returns, Read the output image and check it yourself before answering. It cannot add/remove objects, change ' +
+    'shapes or generate images: say so plainly when asked for that.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      path: { type: 'string', description: 'Photo path (absolute, relative to the working directory, or C:\\...).' },
+      region: { type: 'string', enum: IMAGE_REGIONS, description: 'Region to recolor.' },
+      color: { type: 'string', description: 'Target colour: #RRGGBB, or blonde, platinum, red, auburn, brown, black, gray, white, blue, green, pink, purple, orange.' },
+      output: { type: 'string', description: 'Optional output path.' },
+      strength: { type: 'number', description: 'Optional 0..1 (default 1): how far the region moves to the colour.' },
+    },
+    required: ['path', 'region', 'color'],
+  },
+};
+
+export function listTools(vision = visionReady()): Array<typeof OFFICE_TOOLS[number] | typeof IMAGE_TOOL> {
+  return vision ? [...OFFICE_TOOLS, IMAGE_TOOL] : [...OFFICE_TOOLS];
+}
+
 export function toolArgs(name: string, a: Record<string, unknown>): string[] | null {
   const s = (k: string): string | null => (typeof a[k] === 'string' && (a[k] as string).trim() ? (a[k] as string).trim() : null);
   if (name === 'office_inspect') {
@@ -49,6 +78,14 @@ export function toolArgs(name: string, a: Record<string, unknown>): string[] | n
     const o = s('original');
     const e = s('edited');
     return o && e ? ['compare', o, e] : null;
+  }
+  if (name === 'image_mask_edit') {
+    const p = s('path');
+    const r = s('region');
+    const c = s('color');
+    if (!p || !r || !IMAGE_REGIONS.includes(r) || !c) return null;
+    const st = typeof a['strength'] === 'number' && Number.isFinite(a['strength']) ? String(Math.max(0, Math.min(1, a['strength']))) : '1';
+    return ['recolor', visionModelPath(), p, r, c, s('output') ?? '', st];
   }
   return null;
 }
@@ -83,7 +120,10 @@ export function send(m: Record<string, unknown>): void {
   process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`);
 }
 
-export async function handle(m: Msg, out: (m: Record<string, unknown>) => void = send): Promise<void> {
+type Deps = { vision: () => boolean; run: typeof runOfficeTool };
+const DEFAULT_DEPS: Deps = { vision: visionReady, run: runOfficeTool };
+
+export async function handle(m: Msg, out: (m: Record<string, unknown>) => void = send, deps: Deps = DEFAULT_DEPS): Promise<void> {
   if (m.id === undefined) return;
   switch (m.method) {
     case 'initialize':
@@ -95,14 +135,17 @@ export async function handle(m: Msg, out: (m: Record<string, unknown>) => void =
     case 'ping':
       return out({ id: m.id, result: {} });
     case 'tools/list':
-      return out({ id: m.id, result: { tools: OFFICE_TOOLS } });
+      return out({ id: m.id, result: { tools: listTools(deps.vision()) } });
     case 'tools/call': {
       const name = String(m.params?.['name'] ?? '');
       const args = toolArgs(name, (m.params?.['arguments'] ?? {}) as Record<string, unknown>);
       if (!args) {
         return out({ id: m.id, result: { isError: true, content: [{ type: 'text', text: `${name}: eksik ya da bilinmeyen argüman` }] } });
       }
-      const r = await runOfficeTool(args);
+      if (name === 'image_mask_edit' && !deps.vision()) {
+        return out({ id: m.id, result: { isError: true, content: [{ type: 'text', text: 'Fotoğraf araçları kurulu değil. Kurulum: claude-gemini --setup-docs' }] } });
+      }
+      const r = await deps.run(args, docenvPython(), name === 'image_mask_edit' ? IMAGE_TOOLS_PY : OFFICE_TOOLS_PY);
       return out({ id: m.id, result: { isError: !r.ok, content: [{ type: 'text', text: r.text }] } });
     }
     default:

@@ -24,3 +24,12 @@ export function docenvPython(dir = DOCENV_DIR) {
 }
 export const OFFICE_TOOLS_PY = join(PROJECT_ROOT, 'assets', 'office_tools.py');
 export const OFFICE_HOOK_PY = join(PROJECT_ROOT, 'assets', 'office_hook.py');
+// ADR-0007: region photo edits (MediaPipe segmentation) — script in the package, model in docenv.
+export const IMAGE_TOOLS_PY = join(PROJECT_ROOT, 'assets', 'image_tools.py');
+// DICTATE-2: streaming microphone recorder (Windows PowerShell, started from WSL by the live dictation helper).
+export const DICTATE_REC_PS1 = join(PROJECT_ROOT, 'assets', 'dictate-rec.ps1');
+/** ADR-0005: Excel COM job script, run with -File (no encoded command: antivirus behaviour detection). */
+export const EXCEL_PS1 = join(PROJECT_ROOT, 'assets', 'excel.ps1');
+export function visionModelPath(dir = DOCENV_DIR) {
+    return join(dir, 'models', 'selfie_multiclass_256x256.tflite');
+}

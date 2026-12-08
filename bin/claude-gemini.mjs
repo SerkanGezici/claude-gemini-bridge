@@ -12,7 +12,9 @@ import { existsSync } from 'fs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..');
-const entry = join(root, 'dist', 'index.js');
+// BUNDLE-1: one-file bundle loads in ~0.2 s instead of ~7 s on /mnt/c; plain dist/index.js is the fallback.
+const bundled = join(root, 'dist', 'bridge.mjs');
+const entry = existsSync(bundled) ? bundled : join(root, 'dist', 'index.js');
 
 if (!existsSync(entry)) {
   console.error(`[claude-gemini] Build output not found: ${entry}`);

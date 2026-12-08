@@ -3,10 +3,11 @@
 // "onarım" sorduğu tarih hatası) ya da hiç python-docx/pypdf olmayabilir. Köprü sabit
 // sürümlü bir venv yönetir; `office` MCP ve belge betikleri onu kullanır.
 import { spawnSync } from 'child_process';
+import { createHash } from 'crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'fs';
 import { homedir } from 'os';
 import { dirname, join } from 'path';
-import { DOCENV_DIR, docenvPython } from './paths.js';
+import { DOCENV_DIR, docenvPython, visionModelPath } from './paths.js';
 export const DOCENV_REQUIREMENTS = [
     'openpyxl==3.1.5',
     'python-docx==1.2.0',
@@ -18,6 +19,60 @@ export const DOCENV_REQUIREMENTS = [
 const IMPORT_CHECK = 'import openpyxl, docx, pptx, pypdf, pymupdf, PIL';
 function markerPath(dir) {
     return join(dir, '.bridge-docenv');
+}
+// ADR-0007: photo region edits. Installed into the same venv but tracked by its own marker, so a
+// missing or failed vision install never switches the document tools off.
+export const VISION_REQUIREMENTS = ['mediapipe==1.2.3'];
+export const VISION_MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite';
+export const VISION_MODEL_SHA256 = 'c6748b1253a99067ef71f7e26ca71096cd449baefa8f101900ea23016507e0e0';
+const VISION_IMPORT_CHECK = 'import mediapipe, cv2, numpy';
+const visionMarker = (dir) => join(dir, '.bridge-vision');
+const visionStamp = () => [...VISION_REQUIREMENTS, VISION_MODEL_SHA256].join(' ');
+function sha256(path) {
+    return createHash('sha256').update(readFileSync(path)).digest('hex');
+}
+/** Document tools ready and the vision packages + verified model in place. */
+export function visionReady(dir = DOCENV_DIR) {
+    const marker = visionMarker(dir);
+    return docenvReady(dir) && existsSync(visionModelPath(dir)) && existsSync(marker)
+        && readFileSync(marker, 'utf8').trim() === visionStamp();
+}
+/** Installs the vision packages and the segmentation model into an existing docenv. */
+export function setupVision(log = console.log, dir = DOCENV_DIR) {
+    const py = docenvPython(dir);
+    log(`🖼  Installing photo tools: ${VISION_REQUIREMENTS.join(', ')} (~300 MB)`);
+    // The document pins go in the same resolve, so a vision dependency can never move them.
+    const pip = spawnSync(py, ['-m', 'pip', 'install', '--disable-pip-version-check', '-q', ...VISION_REQUIREMENTS, ...DOCENV_REQUIREMENTS], { stdio: 'inherit' });
+    if (pip.status !== 0) {
+        log('✗ Photo tools could not be installed (no wheel for this Python/OS, or network). Document tools are unaffected.');
+        return false;
+    }
+    const docs = spawnSync(py, ['-I', '-c', IMPORT_CHECK], { encoding: 'utf8' });
+    if (docs.status !== 0) {
+        log(`✗ Document tools import check failed after the photo install: ${(docs.stderr || '').trim().split('\n').pop() ?? ''}`);
+        return false;
+    }
+    const model = visionModelPath(dir);
+    if (!existsSync(model) || sha256(model) !== VISION_MODEL_SHA256) {
+        mkdirSync(dirname(model), { recursive: true });
+        const dl = spawnSync(py, ['-I', '-c', 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])', VISION_MODEL_URL, model], { encoding: 'utf8' });
+        if (dl.status !== 0 || !existsSync(model)) {
+            log('✗ Segmentation model download failed (network?). Run claude-gemini --setup-docs again.');
+            return false;
+        }
+        if (sha256(model) !== VISION_MODEL_SHA256) {
+            log('✗ Segmentation model checksum mismatch; not used.');
+            return false;
+        }
+    }
+    const check = spawnSync(py, ['-I', '-c', VISION_IMPORT_CHECK], { encoding: 'utf8' });
+    if (check.status !== 0) {
+        log(`✗ Photo tools import check failed: ${(check.stderr || '').trim().split('\n').pop() ?? ''}`);
+        return false;
+    }
+    writeFileSync(visionMarker(dir), visionStamp());
+    log('✓ Photo tools ready (hair/skin/face/clothes/background edits).');
+    return true;
 }
 /** Kurulu ve sürümleri güncel mi (işaret dosyası gereksinim listesiyle birebir). */
 export function docenvReady(dir = DOCENV_DIR) {
@@ -92,5 +147,7 @@ export function setupDocenv(log = console.log, dir = DOCENV_DIR) {
     }
     writeFileSync(markerPath(dir), DOCENV_REQUIREMENTS.join(' '));
     log(`✓ Document tools ready (${py}).`);
+    if (!visionReady(dir))
+        setupVision(log, dir);
     return true;
 }

@@ -2,7 +2,7 @@
 // fail-open model zinciri. Live denetçi enjekte edilen sahte fonksiyonla
 // taklit edilir (gerçek API'ye GİTMEZ).
 import { describe, it, expect, beforeEach, afterAll } from 'vitest';
-import { extractReviewInput, parseReview, runReview, buildFeedback, reviewStateless, isCompactionRequest, rewriteFromEvidence, guardRevision, unbackedActionClaims, markSearched } from '../../src/reviewer.js';
+import { extractReviewInput, parseReview, runReview, buildFeedback, reviewStateless, isCompactionRequest, rewriteFromEvidence, guardRevision, unbackedActionClaims, markSearched, unredoneFailedSteps } from '../../src/reviewer.js';
 import { resetConfig } from '../../src/config.js';
 import type { AnthropicMessage } from '../../src/types.js';
 
@@ -312,3 +312,41 @@ describe('AUDIO-NUM-1 rewriteFromEvidence', () => {
     expect(await rewriteFromEvidence(conv, 'x', ['ÇELİŞKİ: z'], async () => '  ')).toBeNull();
   });
 });
+
+describe('unredoneFailedSteps (REVIEW-FAIL-1)', () => {
+  const fmt = (id: string, range: string) => ({ type: 'tool_use' as const, id, name: 'mcp__excel__excel_format', input: { workbook: 'Kitap2', sheet: 'Sayfa1', range } });
+  const res = (id: string, err?: string) => ({ type: 'tool_result' as const, tool_use_id: id, content: err ?? '{"ok":true}', ...(err ? { is_error: true } : {}) });
+  const conv = (...turns: Array<[ReturnType<typeof fmt>[], ReturnType<typeof res>[]]>): AnthropicMessage[] => [
+    { role: 'user', content: 'Bu tabloyu güzelleştir' },
+    ...turns.flatMap(([uses, results]) => [{ role: 'assistant' as const, content: uses }, { role: 'user' as const, content: results }]),
+  ];
+  const draft = 'Başlık satırını mavi yaptım, toplam satırını kalın yaptım.';
+
+  it('hata verip tekrarlanmayan adımı yapılmış sayan taslağı yakalar', () => {
+    const m = conv([[fmt('a', 'A1:D1\n\n4'), fmt('b', 'A5:F5')], [res('a', 'Excel bu islemi reddetti (0x800A03EC)'), res('b')]]);
+    const issues = unredoneFailedSteps(m, draft);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatch(/^EYLEM: `excel_format`/);
+    expect(issues[0]).toContain('0x800A03EC');
+  });
+
+  it('aynı hedefte başarıyla tekrarlandıysa sorun yok', () => {
+    const m = conv([[fmt('a', 'A1:F1')], [res('a', 'Excel su an mesgul')]], [[fmt('b', 'a1:f1')], [res('b')]]);
+    expect(unredoneFailedSteps(m, draft)).toEqual([]);
+  });
+
+  it('taslak hatayı açıkça söylüyorsa sorun yok', () => {
+    const m = conv([[fmt('a', 'A1:D1\n\n4')], [res('a', 'reddetti')]]);
+    expect(unredoneFailedSteps(m, 'Başlığı biçimlendiremedim: Excel adımı reddetti, bu adım yapılamadı.')).toEqual([]);
+  });
+
+  it('okuma araçlarının hatası sayılmaz', () => {
+    const m: AnthropicMessage[] = [
+      { role: 'user', content: 'özetle' },
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'r', name: 'mcp__excel__excel_read', input: { range: 'A1' } }] },
+      { role: 'user', content: [res('r', 'Sayfa bulunamadi')] },
+    ];
+    expect(unredoneFailedSteps(m, draft)).toEqual([]);
+  });
+});
+

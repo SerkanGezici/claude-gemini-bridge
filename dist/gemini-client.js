@@ -636,6 +636,21 @@ function finishRequest(handle, err) {
         handle.resolve();
     }
 }
+export const LOOP_NOTE_AT = 3;
+export const LOOP_NOTE = 'Bu araç bu oturumda üst üste {n} kez aynı sonucu verdi; aynı çağrıyı tekrarlamak sonucu değiştirmez. ' +
+    'Bu sonuca göre devam et: başka bir yol dene ya da kullanıcıya durumu ve sonucu bildir.';
+export function markRepeats(state, responses) {
+    let st = state;
+    const out = responses.map((tr) => {
+        const sig = `${tr.name}\u0000${JSON.stringify(tr.response)}`;
+        st = st && st.sig === sig ? { sig, n: st.n + 1 } : { sig, n: 1 };
+        if (st.n < LOOP_NOTE_AT)
+            return tr;
+        logger.warn(`LOOP-1: ${tr.name} üst üste ${st.n}. kez aynı sonuç — not eklendi`);
+        return { ...tr, response: { ...tr.response, loop_note: LOOP_NOTE.replace('{n}', String(st.n)) } };
+    });
+    return { state: st, responses: out };
+}
 // ── Tool Response — Persistent Session'a Gönder ───────────────
 // Tool call sonrası AYNI WebSocket session'ına toolResponse gönderir.
 // Yeni session açılmaz → tam history yeniden gönderilmez → 1007 olmaz.
@@ -646,7 +661,9 @@ export async function sendToolResponse(toolResponses, callbacks, opts) {
     }
     const searched = handle.pendingSearch ? await handle.pendingSearch.catch(() => []) : [];
     handle.pendingSearch = undefined;
-    const allResponses = [...toolResponses, ...searched];
+    const marked = markRepeats(handle.repeat, [...toolResponses, ...searched]);
+    handle.repeat = marked.state;
+    const allResponses = marked.responses;
     // Yeni HTTP isteğinin callback'lerini ve promise'ini handle'a bağla
     return new Promise((resolve, reject) => {
         handle.callbacks = callbacks;

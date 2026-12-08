@@ -1,6 +1,6 @@
 {
   "name": "claude-gemini-bridge",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Local bridge that runs the Claude Code CLI on top of Google's Gemini Live API instead of Anthropic.",
   "type": "module",
   "bin": {
@@ -21,7 +21,7 @@
   "scripts": {
     "start": "tsx src/index.ts",
     "bridge": "tsx src/index.ts --bridge-only",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node tools/bundle.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
@@ -61,6 +61,7 @@
   "devDependencies": {
     "@types/node": "^22.19.15",
     "@vitest/coverage-v8": "^3.2.4",
+    "esbuild": "0.27.3",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",
     "vitest": "^3.2.4"

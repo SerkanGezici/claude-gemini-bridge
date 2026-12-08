@@ -8,11 +8,11 @@ import { REQUESTS_DIR } from './paths.js';
 import { buildSystemPrompt, toGeminiTurns, flattenTurnsToSingleUser, scrubFlattenMarkers, LIVE_TOOL_RESULT_MAX_CHARS, TURNS_BYTE_BUDGET } from './transformer.js';
 import { streamFromGemini, sendToolResponse, hasToolSession, retireToolSessionIfToolsChanged, isGemini3, resolveActiveModel, markModelDegraded } from './gemini-client.js';
 import { runReview, buildFeedback, reviewStateless, rewriteFromEvidence, isCompactionRequest, guardRevision, markSearched } from './reviewer.js';
-import { toGeminiFunctionDeclarations, toAnthropicToolUse, toGeminiToolId, detectToolResults, parseTextToolCall, findToolName, toolResultText, } from './tool-mapper.js';
+import { toGeminiFunctionDeclarations, toAnthropicToolUse, toGeminiToolId, detectToolResults, parseTextToolCall, findToolName, toolResultText, withToolSearchHint, asksAboutBrowserWindow, } from './tool-mapper.js';
 import { generateMessageId } from './stream-converter.js';
 import { tableToImages } from './table-image.js';
 import { SSEWriter } from './sse-writer.js';
-import { trimMessages, estimateMessageTokens, estimateTokens, estimateOutputTokens, reportedInputTokens } from './context-manager.js';
+import { trimMessages, estimateMessageTokens, estimateTokens, estimateOutputTokens, reportedInputTokens, turnMessageTokens } from './context-manager.js';
 import { sanitizeErrorForClient, mapErrorToAnthropicStatus, withRetry } from './error-utils.js';
 import { recordPapercut, recordToolErrors } from './papercuts.js';
 import { getDiscoveryStatus } from './model-discovery.js';
@@ -105,6 +105,34 @@ export function isUselessTurn(text, hasToolCalls) {
     if (t.length === 0)
         return true;
     return t.length <= FILLER_HOLD_CHARS && FILLER_ONLY_PATTERN.test(t);
+}
+/**
+ * DUP-ANSWER-1: Gemini nihai cevabı bir temizlik aracıyla (ör. sekme kapatma) AYNI turda yazınca
+ * metin tool_use ile birlikte gider; araç sonucundan sonra boş tur gelir. Bu durumda FILLER
+ * düzeltmesi cevabı ikinci kez yazdırıyordu. Bu kullanıcı turunda araç öncesi verilmiş dolu bir
+ * cevap varsa boş kapanış meşrudur.
+ */
+const PRIOR_ANSWER_MIN_CHARS = 120;
+export function answeredEarlierThisTurn(messages) {
+    for (let i = messages.length - 1; i >= 0; i--) {
+        const m = messages[i];
+        const blocks = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content;
+        if (m.role === 'user') {
+            const realText = blocks.some((b) => b.type === 'text'
+                && !b.text.trimStart().startsWith('<system-reminder>'));
+            if (realText)
+                return false;
+            continue;
+        }
+        for (const b of blocks) {
+            if (b.type !== 'text')
+                continue;
+            const t = b.text.trim();
+            if (t.length >= PRIOR_ANSWER_MIN_CHARS && !isUselessTurn(t, false))
+                return true;
+        }
+    }
+    return false;
 }
 // ── Bridge Server ───────────────────────────────────────────
 export async function startBridge() {
@@ -263,7 +291,7 @@ export async function startBridge() {
         }
         // Gemini tool declarations (Anthropic → Gemini format)
         const geminiTools = hasTools
-            ? toGeminiFunctionDeclarations(body.tools, { maxTools: getConfig().maxTools })
+            ? toGeminiFunctionDeclarations(body.tools, { maxTools: getConfig().maxTools, includeWebSearch: !asksAboutBrowserWindow(body.messages) })
             : undefined;
         if (geminiTools) {
             logger.debug(`Tool declarations: ${geminiTools.length} tools`);
@@ -297,7 +325,7 @@ export async function startBridge() {
         // istek atar; SSE dönülünce CLI "opus unavailable" sayıp Bash'i blokluyordu.
         // ── ROUTE-1: istek şeride atanır (SPEC-ROUTE). Persistent-session tool
         // devamları buraya GELMEZ (yukarıda session'ına yönlendirildi). ──
-        const estTokens = estimateMessageTokens(trimmedMessages) + estimateTokens(systemPrompt ?? '');
+        const estTokens = turnMessageTokens(trimmedMessages) + estimateTokens(systemPrompt ?? '');
         const route = decideRoute(body.model, estTokens);
         if (route.lane !== 'quality') {
             logger.info(`Route: lane=${route.lane} model=${route.model} transport=${route.transport} (${route.reason})`);
@@ -816,6 +844,8 @@ export function buildGeminiToolResponses(body, toolResults) {
         else {
             rawContent = '(empty)';
         }
+        // TOOLSEARCH-GUESS-1: Live yolu toolResultText'ten geçmiyor; eşleşmeyen arama ipucu burada da eklenir.
+        rawContent = withToolSearchHint(rawContent);
         const resultText = rawContent.length > LIVE_TOOL_RESULT_MAX_CHARS
             ? rawContent.slice(0, LIVE_TOOL_RESULT_MAX_CHARS) + '\n... (truncated)'
             : rawContent;
@@ -967,7 +997,16 @@ async function finishWithReview(body, draft, held, writer) {
     try {
         // FILLER-FINAL-1 (2026-11-27 skill taraması): 3.x araç sonucundan sonra yalnız "Let me check"
         // yazıp ya da hiç yazmadan turu kapattı (canvas-design, deep-research, built-in-browser).
-        issues = held && isUselessTurn(draft, false)
+        const useless = isUselessTurn(draft, false);
+        if (held && useless && answeredEarlierThisTurn(body.messages)) {
+            logger.info('Boş kapanış: cevap bu turda araçtan önce verilmiş — düzeltme turu yok (DUP-ANSWER-1)');
+            held.release();
+            if (draft.trim())
+                writer.emitText(draft);
+            writer.endTurn();
+            return;
+        }
+        issues = held && useless
             ? [FILLER_ISSUE]
             : held ? await runReview(body.messages, draft) : null;
     }

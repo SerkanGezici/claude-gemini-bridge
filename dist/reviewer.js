@@ -145,6 +145,49 @@ export function unbackedActionClaims(messages, draft) {
     }
     return issues;
 }
+// REVIEW-FAIL-1: a changing step (Excel format/write, file edit, mail send…) returned an error and was never
+// redone successfully on the same target, yet the draft reads as if everything was done. Seen live: Gemini sent a
+// broken range, Excel rejected it, and the answer still listed that step as applied.
+const CHANGING_TOOL = /^(Write|Edit|MultiEdit|NotebookEdit)$|(?:^|_)(write|format|table|view|add|create|update|delete|send|move|save|set|mark|insert|rename)(?:_|$)/i;
+const ADMITS_FAILURE = /hata|başarısız|yapılamad|uygulanamad|uygulanmad|yapamad|olmad|reddet|could ?n[o']t|failed|unable|error/i;
+function stepTarget(input) {
+    const a = (input ?? {});
+    const pick = ['range', 'file_path', 'path', 'notebook_path', 'draft_id', 'name'].map((k) => a[k]).find((v) => typeof v === 'string');
+    return `${typeof a['workbook'] === 'string' ? a['workbook'] : ''}|${typeof a['sheet'] === 'string' ? a['sheet'] : ''}|${String(pick ?? '').replace(/\s+/g, '').toUpperCase()}`;
+}
+/** Bu görevde hata verip aynı hedefte başarıyla tekrarlanmamış değiştiren adımlar, taslak bunu söylemiyorsa. */
+export function unredoneFailedSteps(messages, draft) {
+    const req = findRequest(messages);
+    if (!req || ADMITS_FAILURE.test(draft))
+        return [];
+    const calls = new Map();
+    const outcome = [];
+    let order = 0;
+    for (const m of messages.slice(req.index + 1)) {
+        if (typeof m.content === 'string')
+            continue;
+        for (const b of m.content) {
+            if (b.type === 'tool_use') {
+                const name = b.name.split('__').pop() ?? b.name;
+                if (CHANGING_TOOL.test(name))
+                    calls.set(b.id, { name, target: stepTarget(b.input), order: order++ });
+            }
+            else if (b.type === 'tool_result' && calls.has(b.tool_use_id)) {
+                const c = calls.get(b.tool_use_id);
+                outcome.push({ ...c, error: b.is_error ? blockText(b.content).replace(/\s+/g, ' ').slice(0, 160) : null });
+            }
+        }
+    }
+    const issues = [];
+    for (const f of outcome.filter((o) => o.error !== null)) {
+        const redone = outcome.some((o) => o.error === null && o.order > f.order && o.name === f.name && o.target === f.target);
+        if (!redone) {
+            issues.push(`EYLEM: \`${f.name}\` adımı hata verdi ("${f.error}") ve aynı hedefte başarıyla tekrarlanmadı, ama taslak bunu ` +
+                'söylemiyor — adımı düzeltip gerçekten tekrar çalıştır ya da cevapta o adımın YAPILAMADIĞINI açıkça yaz');
+        }
+    }
+    return issues.slice(0, 3);
+}
 // SKILL-NAME-1 (2026-11-27 skill taraması): Gemini istenen skill yerine `firecrawl-cli:scrape`,
 // `superpowers:explore` gibi uydurma adlar çağırdı ya da skill'i ToolSearch'te arayıp "skill
 // bulunamadı" dedi. İstekte adı geçen skill ile Skill aracı hiç çağrılmadıysa sorun üretilir.
@@ -198,7 +241,8 @@ export const REVIEW_SYSTEM_PROMPT = 'You are a strict senior reviewer. An AI ass
     'THEN only problem lines:\n' +
     '"MADDE: <missing or wrong material item with its location> | YOK"\n' +
     '"İSTEK: <unfulfilled part of the request> | YOK"\n' +
-    '"ÇELİŞKİ: <statement in the draft that contradicts the evidence>"\n' +
+    '"ÇELİŞKİ: <statement in the draft that contradicts the evidence>" — including a step the draft presents as ' +
+    'done whose TOOL RESULT is an (error) and that was not redone successfully later.\n' +
     '"ARAŞTIRMA: <what exactly to check next> | YOK" — when the draft says requested information does not exist, ' +
     'cannot be found or cannot be done, but the evidence does not show an exhaustive check (e.g. only one ' +
     'sheet/page/file/section was read, a command failed and no alternative was tried).\n' +
@@ -490,7 +534,7 @@ export async function runReview(messages, draft, critic = defaultCritic) {
     const cfg = getConfig();
     if (!cfg.reviewEnabled || draft.trim().length < DRAFT_MIN_CHARS)
         return null;
-    const unbacked = unbackedActionClaims(messages, draft);
+    const unbacked = [...unbackedActionClaims(messages, draft), ...unredoneFailedSteps(messages, draft)];
     if (unbacked.length) {
         logger.info(`Denetçi (deterministik): ${unbacked.length} desteksiz eylem iddiası`);
         return unbacked;

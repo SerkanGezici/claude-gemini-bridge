@@ -230,7 +230,10 @@ export function sanitizeSchema(schema: unknown, depth = 0): GeminiSchema {
   }
 
   // items (array) — Gemini ARRAY tipi MUTLAKA bir items şeması gerektirir
-  if (schema['items']) {
+  // OUTLOOK-SCHEMA-1: "type": ["string","array"] + items dallara bölününce STRING dalı da
+  // items taşıyordu; Gemini kurulumu 1007 ile reddedip send_mail/create_draft'ı kullanılamaz
+  // yaptı ("any_of[0].items: field predicate failed"). items yalnız ARRAY'de kalır.
+  if (schema['items'] && result.type === 'ARRAY') {
     result.items = sanitizeSchema(schema['items'], depth + 1);
   } else if (result.type === 'ARRAY') {
     const prefix = Array.isArray(schema['prefixItems']) ? (schema['prefixItems'] as unknown[]) : [];
@@ -287,6 +290,29 @@ export function prioritizeTools(tools: AnthropicTool[], max: number = MAX_TOOLS)
   return [...core, ...rest.slice(0, Math.max(0, remaining))];
 }
  
+// ACTIVE-WIN-1 (2026-12-08): the desktop app starts a message with "[Etkin pencere] uygulama: chrome · …" when the
+// user asks about the browser page on screen. Offered web_search, the model searched Google ("site:hepsiburada.com …",
+// 0 sources) instead of opening the site, and answered "not found" without a browser call, twice. While the user's
+// latest words point at a browser window, web_search is not offered: the browser tools are the way to that site.
+const BROWSER_WINDOW_RE = /^\[Etkin pencere\] uygulama: (chrome|msedge|firefox|brave|opera|vivaldi)\b/im;
+
+/** True when the user's latest own message (not a tool result or reminder) is about a browser window on screen. */
+export function asksAboutBrowserWindow(messages: Array<{ role: string; content: unknown }>): boolean {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.role !== 'user') continue;
+    const texts = typeof m.content === 'string'
+      ? [m.content]
+      : Array.isArray(m.content)
+        ? m.content.filter((b: any) => b && b.type === 'text' && typeof b.text === 'string').map((b: any) => b.text as string)
+        : [];
+    const own = texts.filter((t) => !t.trimStart().startsWith('<'));
+    if (!own.length) continue; // tool results and reminders: look further back
+    return own.some((t) => BROWSER_WINDOW_RE.test(t));
+  }
+  return false;
+}
+
 // ── Anthropic Tool → Gemini FunctionDeclaration ─────────────
  
 export function toGeminiFunctionDeclarations(
@@ -438,7 +464,25 @@ export function findToolName(
 // ToolSearch sonucu `tool_reference` bloğudur (metin yok). Yalnız text blokları
 // alınınca model sonucu boş görüp aracı tekrar tekrar yüklemeye çalışıyordu
 // (canlı: REST şeridinde 6 ardışık ToolSearch). Blok, modele anlamlı metne çevrilir.
+// TOOLSEARCH-GUESS-1 (2026-12-07, masaüstü uygulaması): "okunmamış maillerimi özetle" isteğinde
+// Gemini `select:list_messages,get_message` (Gmail adları) uydurdu; bağlı Outlook aracı
+// (list_mail/read_mail) bulunamadı, sonuçtaki başka bir sunucunun bağlantı hatası notuyla
+// "Outlook bağlı değil" dedi. Eşleşmeyen aramaya anahtar kelimeyle yeniden arama ipucu eklenir.
+const TOOLSEARCH_NO_MATCH = 'No matching deferred tools found';
+export const TOOLSEARCH_RETRY_HINT =
+  'Hint: select: needs exact full tool names, and the names you guessed do not exist. ' +
+  'Search again by keyword instead (e.g. "outlook mail", "calendar", "+chrome tabs") and use the names it returns. ' +
+  'Do not tell the user a capability is missing until a keyword search also finds nothing.';
+
+export function withToolSearchHint(text: string): string {
+  return text.includes(TOOLSEARCH_NO_MATCH) ? `${text}\n${TOOLSEARCH_RETRY_HINT}` : text;
+}
+
 export function toolResultText(content: unknown): string {
+  return withToolSearchHint(rawToolResultText(content));
+}
+
+function rawToolResultText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '(empty)';
   const out: string[] = [];

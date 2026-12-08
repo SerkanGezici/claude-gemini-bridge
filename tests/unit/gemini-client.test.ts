@@ -37,6 +37,8 @@ import {
   resolveActiveModel,
   resetQuotaState,
   resetAI,
+  markRepeats,
+  LOOP_NOTE_AT,
   type GeminiStreamCallbacks,
   type StreamParams,
 } from '../../src/gemini-client.js';
@@ -740,5 +742,25 @@ describe('MIGR-38 3.8-live bağlantı ayarı', () => {
       const decl = (c['tools'] as Array<{ functionDeclarations: Array<{ behavior?: string }> }>)[0]!.functionDeclarations[0]!;
       expect(decl.behavior).toBeUndefined();
     }
+  });
+});
+
+describe('LOOP-1: aynı araç sonucu tekrarı', () => {
+  const r = (name: string, v: unknown): { id: string; name: string; response: Record<string, unknown> } => ({ id: 'x', name, response: { output: v } });
+  it('üst üste aynı sonuç LOOP_NOTE_AT. kezden itibaren not alır; farklı sonuç sayacı sıfırlar', () => {
+    let st: ReturnType<typeof markRepeats>['state'];
+    const notes: boolean[] = [];
+    for (const tr of [r('excel_read', 1), r('excel_read', 1), r('excel_read', 1), r('excel_read', 1), r('excel_read', 2), r('excel_read', 2)]) {
+      const m = markRepeats(st, [tr]); st = m.state;
+      notes.push('loop_note' in m.responses[0]!.response);
+    }
+    expect(LOOP_NOTE_AT).toBe(3);
+    expect(notes).toEqual([false, false, true, true, false, false]);
+  });
+  it('aynı sonuç başka araçtan gelirse tekrar sayılmaz; tek batch içinde de sayılır', () => {
+    expect(markRepeats(undefined, [r('a', 1), r('b', 1), r('a', 1)]).state!.n).toBe(1);
+    const m = markRepeats(undefined, [r('a', 1), r('a', 1), r('a', 1)]);
+    expect(m.responses.map((x) => 'loop_note' in x.response)).toEqual([false, false, true]);
+    expect(String(m.responses[2]!.response['loop_note'])).toContain('3 kez');
   });
 });

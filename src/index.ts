@@ -3,11 +3,11 @@ import { spawn } from 'child_process';
 import { mkdirSync } from 'fs';
 import { join } from 'path';
 import { startBridge } from './server.js';
-import { getConfig } from './config.js';
+import { getConfig, setAppMode } from './config.js';
 import { logger, setLogFile } from './logger.js';
-import { buildClaudeArgs } from './claude-args.js';
+import { appModeEnv, buildClaudeArgs, printModeEnv } from './claude-args.js';
 import { ensureApiKey } from './onboarding.js';
-import { docenvReady, setupDocenv } from './docenv.js';
+import { docenvReady, setupDocenv, visionReady } from './docenv.js';
 import { prewarmClaudeCritic } from './reviewer.js';
 import { runModelDiscovery, buildModelRequirements } from './model-discovery.js';
 import { LOGS_DIR } from './paths.js';
@@ -69,6 +69,7 @@ Endpoints: /health (no auth) · /status (auth; lanes, limits, discovery)
   }
 
   const bridgeOnly = args.includes('--bridge-only');
+  setAppMode(args.includes('--app'));
   console.log(BANNER);
 
   // First-run onboarding: ensure a working Gemini API key before anything else.
@@ -80,6 +81,8 @@ Endpoints: /health (no auth) · /status (auth; lanes, limits, discovery)
   // ADR-0004: anahtar hazır olduktan sonra (getConfig anahtar ister).
   if (getConfig().officeMcp && !docenvReady()) {
     console.log('📄 Document tools are not installed — Excel/Word/PDF editing is less reliable. Run: claude-gemini --setup-docs (~30 s, ~350 MB)');
+  } else if (getConfig().officeMcp && !visionReady()) {
+    console.log('🖼  Photo region tools (hair/clothes/background colour) are not installed. Run: claude-gemini --setup-docs');
   }
 
   // LOG-1: dosya loglama HER modda açılır (eskiden bridge-only dosyasız
@@ -185,6 +188,8 @@ Endpoints: /health (no auth) · /status (auth; lanes, limits, discovery)
       ANTHROPIC_BASE_URL: bridgeUrl,
       ANTHROPIC_API_KEY: config.bridgeToken,
       ANTHROPIC_AUTH_TOKEN: config.bridgeToken,
+      ...printModeEnv(args, process.env),
+      ...appModeEnv(args),
     },
   });
  

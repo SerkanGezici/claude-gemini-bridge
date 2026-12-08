@@ -6,6 +6,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-08
+
+### Added
+- Live Excel: an add-in-free `excel` MCP server works on the open workbook (read, write, format, charts, table styles, insert/delete rows and columns).
+- Office: region editing on photos (`image_mask_edit`).
+- Dictation through Gemini Live, in the app and in any program (Ctrl+Shift+D).
+- Desktop app mode (`--app`): chats skip the user's own Claude setup (plugins, hooks, CLAUDE.md, memory), so a cold start takes seconds; only the app's tools load. `--app-tools=…` picks them, with separate Outlook permissions: read, save attachments, drafts, mark/move, delete, add to calendar, send. By default only reading, attachments and drafts are on.
+- The Outlook tool (outlook-local 1.3.5, MIT) ships with the bridge in `assets/plugins/outlook-local`.
+- Note to the model when a tool returns the same result again.
+
+### Changed
+- In app mode the answer reviewer uses Gemini only, never the user's Claude login.
+- In print mode Claude Code runs without background tasks: a long command is stopped at its timeout instead of waking a finished chat later.
+- Mail requests go to the Outlook tool first; ToolSearch misses get keyword hints.
+
+### Fixed
+- Excel operations returned only the workbook name.
+- Scripts run as files, not `-EncodedCommand` (blocked by some antivirus products).
+- PDF output keeps Turkish letters and number format; no invented sender.
+- A window title reaches the model as data, not as instructions.
+- Summarisation no longer counts re-added context; an answer given before a tool call is not printed twice.
+
 ## [0.2.2] - 2026-11-27
 
 ### Fixed

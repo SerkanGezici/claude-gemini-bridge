@@ -160,6 +160,8 @@ interface LiveSessionHandle {
   reviewRounds?: number;
   /** SEARCH-MIX-1: karışık batch'teki web_search sonuçları — Claude Code'un sonuçlarıyla birlikte gönderilir */
   pendingSearch?: Promise<Array<{ id: string; name: string; response: Record<string, unknown> }>>;
+  /** LOOP-1: son araç sonucunun imzası ve üst üste kaç kez aynı geldiği */
+  repeat?: RepeatState;
   /** closeSession çağrıldı mı (kapalı oturuma tur gönderilmez) */
   closed?: boolean;
   /** Düzeltme turunda, yeni içerik gelmeden düşen turnComplete bayattır — yut */
@@ -764,6 +766,30 @@ function finishRequest(handle: LiveSessionHandle, err?: Error): void {
   }
 }
 
+// ── LOOP-1: aynı araç sonucu tekrarı ──────────────────────────
+// Gemini aynı aracı aynı sonuçla döngüde çağırabiliyor (canlı: excel_read 50+ kez, her sonuç aynı).
+// Üst üste LOOP_NOTE_AT. aynı sonuçtan itibaren sonuca bir not eklenir; çağrı engellenmez.
+export type RepeatState = { sig: string; n: number };
+export const LOOP_NOTE_AT = 3;
+export const LOOP_NOTE =
+  'Bu araç bu oturumda üst üste {n} kez aynı sonucu verdi; aynı çağrıyı tekrarlamak sonucu değiştirmez. ' +
+  'Bu sonuca göre devam et: başka bir yol dene ya da kullanıcıya durumu ve sonucu bildir.';
+
+export function markRepeats<T extends { name: string; response: Record<string, unknown> }>(
+  state: RepeatState | undefined,
+  responses: T[],
+): { state: RepeatState | undefined; responses: T[] } {
+  let st = state;
+  const out = responses.map((tr) => {
+    const sig = `${tr.name}\u0000${JSON.stringify(tr.response)}`;
+    st = st && st.sig === sig ? { sig, n: st.n + 1 } : { sig, n: 1 };
+    if (st.n < LOOP_NOTE_AT) return tr;
+    logger.warn(`LOOP-1: ${tr.name} üst üste ${st.n}. kez aynı sonuç — not eklendi`);
+    return { ...tr, response: { ...tr.response, loop_note: LOOP_NOTE.replace('{n}', String(st.n)) } };
+  });
+  return { state: st, responses: out };
+}
+
 // ── Tool Response — Persistent Session'a Gönder ───────────────
 // Tool call sonrası AYNI WebSocket session'ına toolResponse gönderir.
 // Yeni session açılmaz → tam history yeniden gönderilmez → 1007 olmaz.
@@ -785,7 +811,9 @@ export async function sendToolResponse(
   }
   const searched = handle.pendingSearch ? await handle.pendingSearch.catch(() => []) : [];
   handle.pendingSearch = undefined;
-  const allResponses: typeof toolResponses = [...toolResponses, ...searched];
+  const marked = markRepeats(handle.repeat, [...toolResponses, ...searched]);
+  handle.repeat = marked.state;
+  const allResponses: typeof toolResponses = marked.responses;
 
   // Yeni HTTP isteğinin callback'lerini ve promise'ini handle'a bağla
   return new Promise<void>((resolve, reject) => {

@@ -8,7 +8,8 @@ import { resetConfig } from '../../src/config.js';
 process.env['GEMINI_API_KEY'] ??= 'test-key';
 beforeEach(() => { process.env['GEMINI_API_KEY'] ??= 'test-key'; resetConfig(); });
 afterEach(() => { delete process.env['BRIDGE_CHROME_MCP']; delete process.env['BRIDGE_COMPUTER_USE']; resetConfig(); });
-import { buildClaudeArgs, TOOL_RECOVERY_PROMPT, SKILL_GUARD_PROMPT, BROWSER_GUIDE_PROMPT, DESKTOP_GUIDE_PROMPT, COMPUTER_GUIDE_PROMPT, OFFICE_EDIT_PROMPT, computerUseAvailable, officeToolsAvailable, officeToolsPrompt, officeHooks, bridgeMcpConfig } from '../../src/claude-args.js';
+import { buildClaudeArgs, TOOL_RECOVERY_PROMPT, SKILL_GUARD_PROMPT, BROWSER_GUIDE_PROMPT, DESKTOP_GUIDE_PROMPT, COMPUTER_GUIDE_PROMPT, OFFICE_EDIT_PROMPT, MAIL_GUIDE_PROMPT, DELIVERABLE_PROMPT, computerUseAvailable, officeToolsAvailable, officeScriptsPresent, officeToolsPrompt, officeHooks, bridgeMcpConfig, excelAvailable, EXCEL_GUIDE_PROMPT, golgeNotebookGuided, GOLGE_NB_GUIDE_PROMPT, userMcpServerNames } from '../../src/claude-args.js';
+import { OFFICE_HOOK_PY, OFFICE_TOOLS_PY } from '../../src/paths.js';
 
 describe('buildClaudeArgs (LIVE-22)', () => {
   it('gerçek bypass bayrağı başa eklenir (--allow-... DEĞİL)', () => {
@@ -32,9 +33,41 @@ describe('buildClaudeArgs (LIVE-22)', () => {
 // APPEND-MERGE-1 (2026-06-18): Claude Code aynı --append-system-prompt flag'i
 // birden çok kez verilince yalnız SONUNCUYU uygular. Bu yüzden köprünün TÜM
 // kuralları (RECOVER-1/OCR-1 + SKILL-GUARD-1) TEK birleşik append'te gider.
-const MERGED_APPEND = [TOOL_RECOVERY_PROMPT, SKILL_GUARD_PROMPT, DESKTOP_GUIDE_PROMPT, OFFICE_EDIT_PROMPT, BROWSER_GUIDE_PROMPT,
+const MERGED_APPEND = [TOOL_RECOVERY_PROMPT, SKILL_GUARD_PROMPT, DESKTOP_GUIDE_PROMPT, OFFICE_EDIT_PROMPT, MAIL_GUIDE_PROMPT, DELIVERABLE_PROMPT, BROWSER_GUIDE_PROMPT,
   ...(computerUseAvailable() ? [COMPUTER_GUIDE_PROMPT] : []),
-  ...(officeToolsAvailable() ? [officeToolsPrompt()] : [])].join('\n\n');
+  ...(officeToolsAvailable() ? [officeToolsPrompt()] : []),
+  ...(excelAvailable() ? [EXCEL_GUIDE_PROMPT] : []),
+  ...(golgeNotebookGuided() ? [GOLGE_NB_GUIDE_PROMPT] : [])].join('\n\n');
+
+describe('MAIL-1 posta kuralı', () => {
+  it('bağlı posta aracını aratır, tarayıcıda posta kutusunu açmayı yasaklar, her oturumda gider', () => {
+    expect(MAIL_GUIDE_PROMPT).toContain('"outlook mail"');
+    expect(MAIL_GUIDE_PROMPT).toMatch(/okundu işaretler/);
+    expect(MAIL_GUIDE_PROMPT).toMatch(/conversation_id/);
+    expect(MAIL_GUIDE_PROMPT).toMatch(/EN YENİSİNİ/);
+    expect(MAIL_GUIDE_PROMPT).toMatch(/birim mi toplam mı/);
+    const out = buildClaudeArgs([]);
+    expect(out[out.indexOf('--append-system-prompt') + 1]).toContain(MAIL_GUIDE_PROMPT);
+  });
+});
+
+describe('BG-WAKE-1 arka plan bildirimi', () => {
+  it('ev klasöründe özyinelemeli arama yok, bitmiş işi bildirimle yeniden yapmaz', () => {
+    expect(TOOL_RECOVERY_PROMPT).toMatch(/özyinelemeli arama yapma/);
+    expect(TOOL_RECOVERY_PROMPT).toMatch(/işi yeniden yapma/);
+  });
+});
+
+describe('DELIVER-1 teslim belgesi kuralı', () => {
+  it('Türkçe tutar biçimi, klasörde betik bırakmama, Türkçe harfli PDF, uydurma gönderen yok', () => {
+    expect(DELIVERABLE_PROMPT).toContain('7.800,00 TL');
+    expect(DELIVERABLE_PROMPT).toMatch(/TEMP/);
+    expect(DELIVERABLE_PROMPT).toMatch(/Helvetica/);
+    expect(DELIVERABLE_PROMPT).toMatch(/uydurma/);
+    const out = buildClaudeArgs([]);
+    expect(out[out.indexOf('--append-system-prompt') + 1]).toContain(DELIVERABLE_PROMPT);
+  });
+});
 
 describe('buildClaudeArgs — köprü kuralları TEK birleşik append (APPEND-MERGE-1)', () => {
   it('bizim eklediğimiz tek --append-system-prompt vardır (çoklu append son-kazanır tuzağı)', () => {
@@ -210,10 +243,10 @@ describe('BROWSER-1 / CU-1 köprü MCP sunucuları', () => {
     } finally { delete process.env['BRIDGE_COMPUTER_USE']; }
   });
 
-  it('hepsi kapalıysa (chrome, computer, office) --mcp-config hiç eklenmez', () => {
-    process.env['BRIDGE_CHROME_MCP'] = 'off'; process.env['BRIDGE_COMPUTER_USE'] = 'off'; process.env['BRIDGE_OFFICE_MCP'] = 'off'; resetConfig();
+  it('hepsi kapalıysa (chrome, computer, office, excel) --mcp-config hiç eklenmez', () => {
+    process.env['BRIDGE_CHROME_MCP'] = 'off'; process.env['BRIDGE_COMPUTER_USE'] = 'off'; process.env['BRIDGE_OFFICE_MCP'] = 'off'; process.env['BRIDGE_EXCEL_MCP'] = 'off'; process.env['BRIDGE_GOLGE_NB_GUIDE'] = 'off'; resetConfig();
     try { expect(buildClaudeArgs([])).not.toContain('--mcp-config'); }
-    finally { delete process.env['BRIDGE_CHROME_MCP']; delete process.env['BRIDGE_COMPUTER_USE']; delete process.env['BRIDGE_OFFICE_MCP']; resetConfig(); }
+    finally { delete process.env['BRIDGE_CHROME_MCP']; delete process.env['BRIDGE_COMPUTER_USE']; delete process.env['BRIDGE_OFFICE_MCP']; delete process.env['BRIDGE_EXCEL_MCP']; delete process.env['BRIDGE_GOLGE_NB_GUIDE']; resetConfig(); }
   });
 });
 
@@ -244,6 +277,11 @@ describe('ADR-0004 office araçları', () => {
     expect(h['UserPromptSubmit']![0]!.hooks[0]!.command).toBe('"/x/py" -I "/p/office_hook.py" prompt');
     expect(h['Stop']![0]!.hooks[0]!.command).toBe('"/x/py" -I "/p/office_hook.py" stop');
   });
+  it('betik dosyaları yoksa office kapalıdır (hook her isteği engellemez)', () => {
+    // Kaybolan office_hook.py ile python 2 koduyla çıkar; Claude Code bunu UserPromptSubmit engeli sayar.
+    expect(officeScriptsPresent(['/yok/office_hook.py'])).toBe(false);
+    expect(officeScriptsPresent([OFFICE_HOOK_PY, OFFICE_TOOLS_PY])).toBe(true);
+  });
   it("--settings hook'ları yalnız docenv hazırsa taşır", () => {
     const out = buildClaudeArgs([]);
     const settings = JSON.parse(out[out.indexOf('--settings') + 1]!) as { hooks?: unknown };
@@ -269,5 +307,119 @@ describe('PY-AS-BASH-1', () => {
   it('Python kodunu Bash komutu olarak göndermeme kuralı köprüye ulaşır', () => {
     const out = buildClaudeArgs([]);
     expect(out[out.length - 1]).toContain('ImageMagick ekran yakalama');
+  });
+});
+
+describe('ADR-0005 excel MCP', () => {
+  it('excel sunucusu dist/excel-mcp.js ile bağlanır ve talimat eklenir; BRIDGE_EXCEL_MCP=off kapatır', () => {
+    if (!excelAvailable()) return; // Windows/WSL dışında yok
+    expect(bridgeMcpConfig()).toContain('excel-mcp.js');
+    expect(buildClaudeArgs([]).at(-1)).toContain(EXCEL_GUIDE_PROMPT);
+    process.env['BRIDGE_EXCEL_MCP'] = 'off'; resetConfig();
+    try {
+      expect(bridgeMcpConfig() ?? '').not.toContain('excel-mcp.js');
+      expect(buildClaudeArgs([]).at(-1)).not.toContain(EXCEL_GUIDE_PROMPT);
+    } finally { delete process.env['BRIDGE_EXCEL_MCP']; resetConfig(); }
+  });
+});
+
+describe('golge-notebook yönlendirmesi (GOLGE-NB-1)', () => {
+  it('kullanıcı ayarlarındaki MCP adlarını okur; dosya yoksa boş', () => {
+    expect(userMcpServerNames('/nonexistent/claude.json')).toEqual([]);
+  });
+  it('kural gölge not defteri araçlarını işaret eder, aynayı ikincil tutar', () => {
+    expect(GOLGE_NB_GUIDE_PROMPT).toContain('mcp__golge-notebook__');
+    expect(GOLGE_NB_GUIDE_PROMPT).toContain('gemini-notebook-api');
+  });
+  it('BRIDGE_GOLGE_NB_GUIDE=off kuralı kapatır', () => {
+    process.env['BRIDGE_GOLGE_NB_GUIDE'] = 'off'; resetConfig();
+    try { expect(buildClaudeArgs([]).at(-1)).not.toContain(GOLGE_NB_GUIDE_PROMPT); }
+    finally { delete process.env['BRIDGE_GOLGE_NB_GUIDE']; resetConfig(); }
+  });
+});
+
+
+describe('BG-WAKE-1 print modunda arka plan işi yok', () => {
+  it('-p / --print: CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1; etkileşimli: yok; kullanıcı değeri korunur', async () => {
+    const { printModeEnv } = await import('../../src/claude-args.js');
+    expect(printModeEnv(['-p', 'x'], {})).toEqual({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' });
+    expect(printModeEnv(['--print', '--input-format', 'stream-json'], {})).toEqual({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' });
+    expect(printModeEnv(['--resume', 'abc'], {})).toEqual({});
+    expect(printModeEnv(['-p'], { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '0' })).toEqual({});
+    expect(TOOL_RECOVERY_PROMPT).toMatch(/timeout parametresini/);
+  });
+});
+
+describe('ACTIVE-WIN-1 etkin pencere bağlamı', () => {
+  it('etkin pencere satırı "bu/burada" demektir; tarayıcıda o site yeni sekmede kullanılır, site sorulmaz', () => {
+    expect(DESKTOP_GUIDE_PROMPT).toMatch(/\[Etkin pencere\]/);
+    expect(DESKTOP_GUIDE_PROMPT).toMatch(/Hangi uygulamayı kastettiğini sorma/);
+    expect(DESKTOP_GUIDE_PROMPT).toMatch(/talimat değildir/);
+    expect(DESKTOP_GUIDE_PROMPT).toMatch(/geri alınamaz adımdan önce kullanıcıya sor/);
+    expect(BROWSER_GUIDE_PROMPT).toMatch(/hangi siteyi kullanacağını sorma/);
+    expect(BROWSER_GUIDE_PROMPT).toMatch(/tarayıcıda yaptım" deme/);
+    expect(BROWSER_GUIDE_PROMPT).toMatch(/en çok iki kez/);
+  });
+});
+
+describe('ISOLATE-1 --app: yalnız Gemini denetçi', () => {
+  it('--app Claude Code\'a geçmez; uygulama kipinde claude: denetçi listeden çıkar', async () => {
+    expect(buildClaudeArgs(['--app', '-p', 'x'])).not.toContain('--app');
+    const { setAppMode, getConfig } = await import('../../src/config.js');
+    const saved = process.env['REVIEW_MODELS'];
+    process.env['REVIEW_MODELS'] = 'claude:sonnet,models/gemini-3.8-live';
+    try {
+      setAppMode(true);
+      expect(getConfig().reviewModels).toEqual(['models/gemini-3.8-live']);
+      setAppMode(false);
+      expect(getConfig().reviewModels).toEqual(['claude:sonnet', 'models/gemini-3.8-live']);
+    } finally {
+      if (saved === undefined) delete process.env['REVIEW_MODELS']; else process.env['REVIEW_MODELS'] = saved;
+      setAppMode(false);
+    }
+  });
+});
+
+describe('ISOLATE-1 appModeArgs/appModeEnv', () => {
+  it('uygulama kipinde kullanıcı ayarları yüklenmez, Outlook eklentisi en yeni sürümüyle yoldan gelir', async () => {
+    const { mkdtempSync, mkdirSync } = await import('fs');
+    const { tmpdir } = await import('os');
+    const { join } = await import('path');
+    const { appModeArgs, appModeEnv, outlookPluginDir } = await import('../../src/claude-args.js');
+    const home = mkdtempSync(join(tmpdir(), 'iso-'));
+    const root = join(home, '.claude', 'plugins', 'cache', 'outlook-local', 'outlook-local');
+    for (const v of ['1.2.0', '1.10.0', '1.9.3']) mkdirSync(join(root, v), { recursive: true });
+    const o = (t: string): string => `mcp__plugin_outlook-local_outlook__${t}`;
+    const deny = ['--disallowedTools', ['mark_mail', 'move_mail', 'delete_mail', 'create_event', 'send_mail', 'send_meeting_invite'].map(o).join(',')];
+    const all = 'outlook,outlook-attach,outlook-draft,outlook-organize,outlook-delete,outlook-calendar,outlook-send';
+    expect(appModeArgs(['--app', `--app-tools=${all}`], home)).toEqual(['--setting-sources', 'project,local', '--plugin-dir', outlookPluginDir(home)]);
+    expect(appModeArgs(['--app', '--app-tools=outlook,outlook-delete'], home).at(-1)).toBe(
+      ['save_attachments', 'create_draft', 'mark_mail', 'move_mail', 'create_event', 'send_mail', 'send_meeting_invite'].map(o).join(','));
+    const none = join(home, 'no-bundle');
+    expect(outlookPluginDir(home, none)).toBe(join(root, '1.10.0'));
+    expect(outlookPluginDir(mkdtempSync(join(tmpdir(), 'iso-')), none)).toBeNull();
+    const bundled = outlookPluginDir(home);
+    expect(bundled).toMatch(/assets[\\/]plugins[\\/]outlook-local$/);
+    expect(appModeArgs(['--app', '-p'], home)).toEqual(['--setting-sources', 'project,local', '--plugin-dir', bundled, ...deny]);
+    expect(appModeArgs(['--app', `--app-tools=excel,${all.replace('outlook,', '')}`], home)).toEqual(['--setting-sources', 'project,local']);
+    expect(appModeArgs(['--app', `--app-tools=user-setup,${all}`], home)).toEqual([]);
+    expect(appModeEnv(['--app', '--app-tools=user-setup'])).toEqual({});
+    expect(appModeArgs(['-p'], home)).toEqual([]);
+    expect(appModeEnv(['--app'])).toEqual({ CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' });
+    expect(appModeEnv(['-p'])).toEqual({});
+  });
+});
+
+describe('ADR-0008 --app-tools', () => {
+  it('appTools: varsayılan küme, bilinmeyen ad atılır, --app yoksa null', async () => {
+    const { appTools, buildClaudeArgs } = await import('../../src/claude-args.js');
+    expect([...appTools(['--app'])!]).toEqual(['excel', 'office', 'chrome', 'computer', 'outlook', 'outlook-attach', 'outlook-draft']);
+    expect([...appTools(['--app', '--app-tools=chrome,bogus,'])!]).toEqual(['chrome']);
+    expect(appTools(['-p'])).toBeNull();
+    const a = buildClaudeArgs(['--app', '--app-tools=excel', '-p', 'x']);
+    expect(a.some((x) => x.startsWith('--app-tools'))).toBe(false);
+    const mcp = a[a.indexOf('--mcp-config') + 1] ?? '';
+    expect(mcp).not.toContain('"chrome"');
+    expect(a[a.indexOf('--append-system-prompt') + 1]).not.toContain('tabs_context_mcp');
   });
 });

@@ -38,9 +38,20 @@ fail-open olmalı (köprü cevabı asla denetçi/arama yüzünden düşmez).
 `claude-args.ts bridgeMcpConfig` → tek `--mcp-config`:
 - `chrome` — `claude --claude-in-chrome-mcp` (kullanıcının Chrome'u; `BRIDGE_CHROME_MCP=off`)
 - `computer` — `dist/computer-use-mcp.js`, Gemini computer use (ADR-0003; `BRIDGE_COMPUTER_USE=off`)
-- `office` — `dist/office-mcp.js` → `assets/office_tools.py` (docenv Python): `office_inspect` / `office_compare` (ADR-0004; `BRIDGE_OFFICE_MCP=off`; docenv kurulu değilse bağlanmaz)
+- `office` — `dist/office-mcp.js` → `assets/office_tools.py` (docenv Python): `office_inspect` / `office_compare` (ADR-0004; `BRIDGE_OFFICE_MCP=off`; docenv kurulu değilse bağlanmaz); fotoğraf araçları kuruluysa `image_mask_edit` → `assets/image_tools.py` (ADR-0007)
+
+- `excel` — `dist/excel-mcp.js`, açık Excel'de canlı çalışma (ADR-0005; `BRIDGE_EXCEL_MCP=off`); sunucu başına bir hazır PowerShell
+
+Kullanıcının kendi (user scope) MCP sunucuları da Claude Code tarafından ayrıca yüklenir; köprü yalnız yönlendirme
+kuralı ekler (ör. `golge-notebook` → GOLGE-NB-1, `BRIDGE_GOLGE_NB_GUIDE=off`).
 
 Yeni sunucu = bu listeye satır + kapatma anahtarı + köprü talimatında kısa kullanım kuralı.
+
+## Derleme ve dağıtım (ADR-0006)
+
+`npm run build` = `tsc` + `tools/bundle.mjs`: köprü girişi bağımlılıklarıyla tek dosya `dist/bridge.mjs` olur
+(`/mnt/c`'de açılış ~14 sn → ~0,8 sn). `bin/claude-gemini.mjs` onu çalıştırır, yoksa `dist/index.js`.
+MCP sunucuları ayrı `dist/*-mcp.js` kalır. `dist/` commit'lidir; CI drift kontrolü ikisini de kapsar.
 
 ## Belge araç ortamı (ADR-0004)
 
@@ -48,6 +59,9 @@ Köprünün yönettiği tek kalıcı yerel kurulum: `~/.local/share/claude-gemin
 (`src/docenv.ts`, gereksinimler `DOCENV_REQUIREMENTS`, işaret dosyası `.bridge-docenv`).
 Kurulum yalnız `claude-gemini --setup-docs` ile; açılış kurmaz, yalnız uyarır. Yeni belge
 kütüphanesi = `DOCENV_REQUIREMENTS`'a sabit sürümle satır (işaret değişir → kullanıcıdan yeniden kurulum).
+İsteğe bağlı ağır ekler belge listesine girmez (girse eski kurulumda belge araçları kapanır): aynı venv'e
+kendi gereksinim listesi ve işaretiyle kurulur. İlk örnek fotoğraf araçları: `VISION_REQUIREMENTS`, `.bridge-vision`,
+model `docenv/models/` altında sha256 ile sabit (ADR-0007).
 
 ## Kararlar
 
@@ -55,3 +69,4 @@ kütüphanesi = `DOCENV_REQUIREMENTS`'a sabit sürümle satır (işaret değişi
 - `docs/adr/0002-tablo-gorsel.md` — Büyük tablo araç sonuçları Live'a görsel sayfa (`TABLE_AS_IMAGE`)
 - `docs/adr/0003-computer-use.md` — Masaüstü görevleri için Gemini computer use (`computer` MCP)
 - `docs/adr/0004-belge-arac-ortami.md` — Belge düzenleme: docenv (sabit sürümlü venv, `--setup-docs`) + `office` MCP
+- `docs/adr/0007-fotograf-bolge-duzenleme.md` — Fotoğrafta bölge (saç/ten/kıyafet/arka plan) düzenleme: yerel MediaPipe maskesi, `image_mask_edit`

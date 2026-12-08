@@ -96,6 +96,10 @@ export interface BridgeConfig {
   computerUse: boolean;
   /** ADR-0004: köprü `office` MCP'sini (belge inspect/compare) bağlar; docenv kurulu olmalı. BRIDGE_OFFICE_MCP=off kapatır. */
   officeMcp: boolean;
+  /** ADR-0005: köprü `excel` MCP'sini (açık Excel'de COM ile canlı çalışma) bağlar; yalnız Windows/WSL. BRIDGE_EXCEL_MCP=off kapatır. */
+  excelMcp: boolean;
+  /** GOLGE-NB-1: user-scope golge-notebook MCP varsa yönlendirme kuralı (BRIDGE_GOLGE_NB_GUIDE=off kapatır). */
+  golgeNbGuide: boolean;
   /** SKIP_MODEL_CHECK=1: açılıştaki models.list doğrulamasını atla. */
   skipModelCheck: boolean;
 }
@@ -185,15 +189,29 @@ export function loadConfig(): BridgeConfig {
     chromeMcp: process.env['BRIDGE_CHROME_MCP']?.trim() !== 'off',
     computerUse: process.env['BRIDGE_COMPUTER_USE']?.trim() !== 'off',
     officeMcp: process.env['BRIDGE_OFFICE_MCP']?.trim() !== 'off',
+    excelMcp: process.env['BRIDGE_EXCEL_MCP']?.trim() !== 'off',
+    golgeNbGuide: process.env['BRIDGE_GOLGE_NB_GUIDE']?.trim() !== 'off',
     skipModelCheck: process.env['SKIP_MODEL_CHECK']?.trim() === '1',
   };
 }
  
 let _config: BridgeConfig | null = null;
+let _appMode = false;
+
+/**
+ * ISOLATE-1 (2026-12-08, Serkan: "yalnız gemini denetçi olsun tabii uygulama için"): the desktop app starts the
+ * bridge with --app. Its answers are reviewed by Gemini only: the "claude:" reviewer ran on the user's own Claude
+ * subscription (756 reviews in the log, 10-19 s each) and a customer PC has no Claude login.
+ */
+export function setAppMode(on: boolean): void {
+  _appMode = on;
+  _config = null;
+}
  
 export function getConfig(): BridgeConfig {
   if (!_config) {
     _config = loadConfig();
+    if (_appMode) _config.reviewModels = _config.reviewModels.filter((m) => !m.startsWith('claude:'));
   }
   return _config;
 }

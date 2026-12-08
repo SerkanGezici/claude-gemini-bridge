@@ -12,7 +12,7 @@ import {
   resetQuotaState,
 } from '../../src/gemini-client.js';
 import { isQuotaError } from '../../src/error-utils.js';
-import { isUselessTurn } from '../../src/server.js';
+import { isUselessTurn, answeredEarlierThisTurn } from '../../src/server.js';
 
 const savedEnv: Record<string, string | undefined> = {};
 const KEYS = ['GEMINI_API_KEY', 'GEMINI_MODEL', 'GEMINI_FALLBACK_MODEL', 'QUOTA_COOLDOWN_MS'];
@@ -121,5 +121,41 @@ describe('isUselessTurn (LIVE-15/23)', () => {
   it('tool call varsa asla işe yaramaz sayılmaz (boş metin normal)', () => {
     expect(isUselessTurn('', true)).toBe(false);
     expect(isUselessTurn('Let me check', true)).toBe(false);
+  });
+});
+
+describe('answeredEarlierThisTurn (DUP-ANSWER-1)', () => {
+  const answer = 'Hepsiburada üzerinde en çok satılan 10 All-in-One modeli: ' + '1. Casper Nirvana - 50.444 TL. '.repeat(5);
+  const toolUse = { type: 'tool_use', id: 't1', name: 'tabs_close', input: {} };
+  const toolResult = { type: 'tool_result', tool_use_id: 't1', content: 'ok' };
+  type Msgs = Parameters<typeof answeredEarlierThisTurn>[0];
+
+  it('true: cevap araç çağrısıyla aynı turda verilmiş', () => {
+    const msgs = [
+      { role: 'user', content: 'en çok satılan 10 AIO listele' },
+      { role: 'assistant', content: [{ type: 'text', text: answer }, toolUse] },
+      { role: 'user', content: [toolResult] },
+    ] as unknown as Msgs;
+    expect(answeredEarlierThisTurn(msgs)).toBe(true);
+  });
+
+  it('false: cevap önceki kullanıcı turuna ait', () => {
+    const msgs = [
+      { role: 'user', content: 'önceki soru' },
+      { role: 'assistant', content: [{ type: 'text', text: answer }] },
+      { role: 'user', content: 'sesi %50 yap' },
+      { role: 'assistant', content: [toolUse] },
+      { role: 'user', content: [toolResult] },
+    ] as unknown as Msgs;
+    expect(answeredEarlierThisTurn(msgs)).toBe(false);
+  });
+
+  it('false: araç öncesi yalnız kısa ara metin', () => {
+    const msgs = [
+      { role: 'user', content: 'listele' },
+      { role: 'assistant', content: [{ type: 'text', text: 'Bakıyorum.' }, toolUse] },
+      { role: 'user', content: [toolResult, { type: 'text', text: '<system-reminder>x</system-reminder>' }] },
+    ] as unknown as Msgs;
+    expect(answeredEarlierThisTurn(msgs)).toBe(false);
   });
 });
