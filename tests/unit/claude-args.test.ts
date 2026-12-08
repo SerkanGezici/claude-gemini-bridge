@@ -423,3 +423,22 @@ describe('ADR-0008 --app-tools', () => {
     expect(a[a.indexOf('--append-system-prompt') + 1]).not.toContain('tabs_context_mcp');
   });
 });
+
+describe('IDENTITY-1 / BROWSER-EFF-1', () => {
+  it('uygulama kipinde kimlik kuralı uygulama adıyla en başta; --app-name Claude Code\'a geçmez', async () => {
+    const { buildClaudeArgs, appIdentityPrompt } = await import('../../src/claude-args.js');
+    const a = buildClaudeArgs(['--app', '--app-name=Deneme Pilot', '-p', 'x']);
+    expect(a.some((x) => x.startsWith('--app-name'))).toBe(false);
+    const sys = a[a.indexOf('--append-system-prompt') + 1]!;
+    expect(sys.startsWith('Kimliğin: Sen "Deneme Pilot"')).toBe(true);
+    expect(appIdentityPrompt(['-p'])).toBeNull();
+    expect(appIdentityPrompt(['--app', '--app-name=<b>"X'])).toContain('"bX"');
+  });
+  it('tarayıcı kuralı get_page_text\'i ilk ToolSearch\'te yükletir, find ile metin okumayı yasaklar', async () => {
+    const { BROWSER_GUIDE_PROMPT } = await import('../../src/claude-args.js');
+    expect(BROWSER_GUIDE_PROMPT).toContain('mcp__chrome__get_page_text');
+    expect(BROWSER_GUIDE_PROMPT).toContain('metin okumak için kullanma');
+    expect(BROWSER_GUIDE_PROMPT).toContain('20 adımda');
+    expect(BROWSER_GUIDE_PROMPT).toContain('mcp__chrome__browser_batch');
+  });
+});

@@ -85,3 +85,21 @@ d = Document("a.docx"); d.paragraphs[1].insert_paragraph_before("Yeni"); d.save(
     writeFileSync(join(dir, '.keep'), '');
   });
 });
+
+describe.skipIf(!hasLibs)('DELIVER-2: teslim belgesinde tutar biçimi', { timeout: 30_000 }, () => {
+  const doc = (lines: string[], name: string, dir: string): void =>
+    py(`import docx; d = docx.Document()\nfor t in ${JSON.stringify(lines)}: d.add_paragraph(t)\nd.save(${JSON.stringify(name)})`, dir);
+
+  it('yolsuz istekte İngilizce biçimli TL tutarı turu kapatmaz; Türkçe biçim, tarih ve sürüm geçer', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'odel-'));
+    const session = `d-${Date.now()}`;
+    hook('prompt', { session_id: session, cwd: dir, prompt: 'satış listesinden teklif hazırla, PDF ve Word olsun' });
+    doc(['Teklif 08.12.2026 · sürüm 1.20', 'Kalem 1: 7.800,00 TL', 'Toplam: 40.900,00 TL'], 'teklif.docx', dir);
+    expect(hook('stop', { session_id: session, cwd: dir })).toBe('');
+    doc(['Kalem 1: 7,800.00 TL', 'Toplam: ₺40,900'], 'teklif2.docx', dir);
+    const out = JSON.parse(hook('stop', { session_id: session, cwd: dir }));
+    expect(out.decision).toBe('block');
+    expect(out.reason).toContain('7,800.00 TL');
+    expect(out.reason).toContain('₺40,900');
+  });
+});

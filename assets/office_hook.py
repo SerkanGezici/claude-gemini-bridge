@@ -51,9 +51,12 @@ def on_prompt(data: dict) -> None:
     sd = state_dir(data.get("session_id", ""))
     shutil.rmtree(sd, ignore_errors=True)  # önceki isteğin durumu ilgisiz turları etkilemesin
     paths = find_paths(data.get("prompt") or "", cwd)
-    if not paths:
-        return
     os.makedirs(sd, mode=0o700, exist_ok=True)  # kullanıcı belgelerinin kopyaları
+    if not paths:
+        # DELIVER-2: yolsuz istekte de turun başlangıcı tutulur; Stop yeni teslim belgelerinin tutar biçimine bakar.
+        with open(os.path.join(sd, "state.json"), "w", encoding="utf8") as f:
+            json.dump({"t0": time.time(), "cwd": cwd, "originals": [], "blocks": 0}, f)
+        return
     originals, parts = [], []
     for i, p in enumerate(paths):
         snap = os.path.join(sd, f"{i}_{os.path.basename(p)}")
@@ -96,6 +99,71 @@ def changed_files(dirs: list, t0: float, kinds: set) -> list:
     return found[:10]
 
 
+# DELIVER-2 (2026-12-08): "teslim belgesinde tutar Türkçe biçimde" kuralı istemde olduğu hâlde 3 koşunun 1'inde
+# PDF'e 7,800 / 40,900 TL yazıldı. Para birimiyle yazılmış İngilizce biçimli tutar (binlik virgül ya da ondalık
+# nokta) yeni PDF/DOCX'te görülürse tur kapanmaz. Para birimi şartı tarih, sürüm ve kod numaralarını dışarıda tutar.
+EN_AMOUNT = re.compile(
+    r"(?<![\d.,])(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+\.\d{2})(?![\d.,])\s?(?:TL\b|TRY\b|₺)"
+    r"|(?:₺|\bTL)\s?(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+\.\d{2})(?![\d.,])")
+MAX_SCAN = 2000
+
+
+def new_deliverables(roots: list, t0: float) -> list:
+    """Bu istekten sonra yazılmış PDF/DOCX'ler: kök klasörler ve bir alt seviye (Masaüstü gibi büyük klasörde sınırlı)."""
+    found, seen = [], 0
+    for root in roots:
+        for depth_dir in [root] + [os.path.join(root, d) for d in _subdirs(root)]:
+            try:
+                names = os.listdir(depth_dir)
+            except OSError:
+                continue
+            for fn in names:
+                seen += 1
+                if seen > MAX_SCAN:
+                    return found
+                p = os.path.join(depth_dir, fn)
+                if fn.startswith("~$") or ot.kind_of(p) not in ("pdf", "docx") or p in found:
+                    continue
+                try:
+                    if os.path.isfile(p) and os.path.getmtime(p) > t0:
+                        found.append(p)
+                except OSError:
+                    pass
+    return found[:10]
+
+
+def _subdirs(root: str) -> list:
+    try:
+        return [d for d in os.listdir(root) if not d.startswith((".", "~", "$")) and os.path.isdir(os.path.join(root, d))][:200]
+    except OSError:
+        return []
+
+
+def doc_text(path: str) -> str:
+    if ot.kind_of(path) == "pdf":
+        with ot._pdf(path) as doc:
+            return "\n".join(page.get_text() for page in doc)
+    import docx  # pyright: ignore[reportMissingImports]
+    d = docx.Document(path)
+    parts = [p.text for p in d.paragraphs]
+    for t in d.tables:
+        for row in t.rows:
+            parts += [c.text for c in row.cells]
+    return "\n".join(parts)
+
+
+def amount_format_problems(paths: list) -> list:
+    out = []
+    for p in paths:
+        try:
+            hits = [m.group(0) for m in EN_AMOUNT.finditer(doc_text(p))]
+        except Exception:  # noqa: BLE001 — okunamayan belge bu denetimi durdurmaz
+            continue
+        if hits:
+            out.append(f"[{os.path.basename(p)}] İngilizce biçimli tutar: {', '.join(dict.fromkeys(hits))[:300]}")
+    return out
+
+
 def on_stop(data: dict) -> None:
     sd = state_dir(data.get("session_id", ""))
     sp = os.path.join(sd, "state.json")
@@ -106,6 +174,18 @@ def on_stop(data: dict) -> None:
     if st.get("blocks", 0) >= MAX_BLOCKS:
         return
     origs = st["originals"]
+    fmt = amount_format_problems(new_deliverables([st.get("cwd") or os.getcwd()], st["t0"]))
+    if fmt:
+        st["blocks"] = st.get("blocks", 0) + 1
+        with open(sp, "w", encoding="utf8") as f:
+            json.dump(st, f)
+        reason = ("[Köprü — otomatik teslim denetimi] Yeni belgede tutarlar İngilizce biçimde:\n" + "\n".join(fmt)
+                  + "\nKullanıcıya giden belgede Türkçe biçim kullan (binlik nokta, ondalık virgül: 7.800,00 TL). "
+                    "Belgeyi düzeltip aynı adla yeniden kaydet, sonra metnini okuyup denetle.")
+        print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
+        return
+    if not origs:
+        return
     kinds = {o["kind"] for o in origs}
     dirs = sorted({os.path.dirname(o["path"]) for o in origs})
     outputs = changed_files(dirs, st["t0"], kinds)

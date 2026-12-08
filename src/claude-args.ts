@@ -317,8 +317,14 @@ export const DESKTOP_GUIDE_PROMPT =
 // seçiyordu; o ayrı, oturumsuz tarayıcı açar ve kullanıcı kuralı onu yasaklar.
 export const BROWSER_GUIDE_PROMPT =
   'Web sayfası açma, okuma, form doldurma, tıklama gibi tarayıcı işlerinde kullanıcının ' +
-  'kendi Chrome\'una bağlı `mcp__chrome__*` araçlarını kullan (gerekirse ToolSearch ' +
-  'sorgusu: "+chrome tabs"); önce tabs_context_mcp, sonra tabs_create_mcp ile yeni sekme. ' +
+  'kendi Chrome\'una bağlı `mcp__chrome__*` araçlarını kullan; önce tabs_context_mcp, sonra tabs_create_mcp ile yeni sekme. ' +
+  // BROWSER-EFF-1 (2026-12-08): Lacoste/Hepsiburada koşusunda model ToolSearch'le yalnız sekme/navigate araçlarını
+  // yükledi, get_page_text hiç yüklenmedi; fiyatları 19-28 `find` ve 17 ekran görüntüsüyle okumaya çalıştı, 15 dk'da
+  // bitmedi. Araç takımı tek sorguda, tam adla yüklenir.
+  'Tarayıcı araçlarını ilk iş TEK ToolSearch ile yükle: "select:mcp__chrome__tabs_context_mcp,mcp__chrome__tabs_create_mcp,' +
+  'mcp__chrome__navigate,mcp__chrome__get_page_text,mcp__chrome__find,mcp__chrome__computer,mcp__chrome__read_page,' +
+  'mcp__chrome__form_input,mcp__chrome__browser_batch". Arka arkaya birkaç adımı (tıkla, yaz, Enter, bekle) ' +
+  'browser_batch ile tek çağrıda yap; arama kutusu ve form alanlarını form_input ile doldur. ' +
   // BROWSER-TAB-1 (2026-11-26 skill taraması): Gemini example.com'u kullanıcının açık
   // "Yeni Sekme"sinde açıp o sekmeyi kapattı, kendi açtığı sekmeyi açık bıraktı.
   'Yalnız tabs_create_mcp\'nin DÖNDÜRDÜĞÜ tabId ile çalış (navigate, okuma, kapatma); kullanıcının ' +
@@ -334,9 +340,11 @@ export const BROWSER_GUIDE_PROMPT =
   // ACTIVE-WIN-1 canlı: aynı istek 15 dk'da bitmedi — arama 6 kez farklı kelimeyle tekrarlandı, sıralama menüsü
   // tıklandı, ağır sayfada ekran görüntüsü 30 sn'de zaman aşımına düştü; adres çubuğu parametresi bulunca hızlandı.
   'Sitede arama yaparken bir kez ara; sıralama ve filtre için menü tıklamak yerine sonuç adresine sitenin parametresini ' +
-  'ekleyip navigate et (adresteki parametreleri get_page_text çıktısından gör). Ürün adlarını ve fiyatları get_page_text ' +
-  'ile oku; ekran görüntüsünü yalnız tıklayacağın yeri görmek için al. Aynı aramayı başka kelimelerle en çok iki kez dene, ' +
-  'sonra bulduğun en iyi sonucu ve emin olmadığın noktayı söyle.';
+  'ekleyip navigate et (adresteki parametreleri get_page_text çıktısından gör). Ürün adlarını, fiyatları ve filtre ' +
+  'seçeneklerini get_page_text ile oku; `find` yalnız tıklayacağın ya da yazacağın öğeyi bulmak içindir, metin okumak için ' +
+  'kullanma. Ekran görüntüsünü yalnız tıklayacağın yeri görmek için al. Filtre adresini tahmin etme: sayfadaki filtre ' +
+  'bağlantısına bir kez tıkla, oluşan adresi kullan. Aynı aramayı başka kelimelerle en çok iki kez dene; tarayıcıda yaklaşık ' +
+  '20 adımda bitmediyse dur ve bulduğun en iyi sonucu, eksik kalanı ve emin olmadığın noktayı söyle.';
 
 // MAIL-1 (2026-12-07, masaüstü uygulaması): "okunmamış maillerimi özetle" isteğinde Gemini
 // `select:mcp__gmail__list_messages` uydurdu, bağlı Outlook aracını hiç aramadı; sonra Gmail'i
@@ -455,6 +463,23 @@ export const APP_TOOLS = [
 ] as const;
 export const APP_TOOLS_DEFAULT = ['excel', 'office', 'chrome', 'computer', 'outlook', 'outlook-attach', 'outlook-draft'];
 const APP_TOOLS_PREFIX = '--app-tools=';
+const APP_NAME_PREFIX = '--app-name=';
+
+/**
+ * IDENTITY-1 (2026-12-08, Serkan: "bu cevap olmaz"): asked "sen kimsin", an app chat answered "Anthropic'in resmi komut
+ * satırı aracı Claude Code'um, Claude Agent SDK içinde çalışıyorum". The app passes its own name (--app-name=…);
+ * the chat introduces itself with that name only.
+ */
+export function appIdentityPrompt(args: string[]): string | null {
+  if (!args.includes('--app')) return null;
+  const flag = args.find((a) => a.startsWith(APP_NAME_PREFIX));
+  const name = (flag?.slice(APP_NAME_PREFIX.length) ?? '').replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 60) || 'Masaüstü asistanı';
+  return `Kimliğin: Sen "${name}" adlı masaüstü asistanısın. Kullanıcının bilgisayarındaki günlük işlerde (Excel, Word, ` +
+    'PowerPoint, PDF, Outlook, tarayıcı, dosyalar ve diğer uygulamalar) ona yardım edersin. "Sen kimsin", "nesin", ' +
+    `"hangi modelsin" gibi sorularda kendini yalnız "${name}" olarak, ne yapabildiğinle birlikte kısaca tanıt; Claude, ` +
+    'Claude Code, Anthropic, Agent SDK, Gemini, Google, komut satırı aracı ya da yazılım geliştirme aracı olduğunu söyleme. ' +
+    'Kullanıcıya her zaman Türkçe, sade ve kısa cevap ver; teknik terimleri gerekmedikçe kullanma.';
+}
 /** Outlook permissions beyond reading (Serkan: "okuma yazma silme taşıma ayrı belirtilsin"); each one off = its tools blocked. */
 export const OUTLOOK_PERMISSION_TOOLS: Record<string, string[]> = {
   'outlook-attach': ['save_attachments'],
@@ -515,7 +540,7 @@ function latestPluginDir(root: string): string | null {
 }
 
 export function buildClaudeArgs(args: string[]): string[] {
-  const claudeArgs = args.filter((a) => !BRIDGE_FLAGS.has(a) && !a.startsWith(APP_TOOLS_PREFIX));
+  const claudeArgs = args.filter((a) => !BRIDGE_FLAGS.has(a) && !a.startsWith(APP_TOOLS_PREFIX) && !a.startsWith(APP_NAME_PREFIX));
   const tools = appTools(args);
   const on = (t: string): boolean => !tools || tools.has(t);
   claudeArgs.unshift('--dangerously-skip-permissions');
@@ -555,7 +580,8 @@ export function buildClaudeArgs(args: string[]): string[] {
     ...(on('office') && officeToolsAvailable() ? { hooks: officeHooks() } : {}),
   });
   claudeArgs.push('--settings', settingsOverride);
-  const rules = [TOOL_RECOVERY_PROMPT, SKILL_GUARD_PROMPT, DESKTOP_GUIDE_PROMPT, OFFICE_EDIT_PROMPT, MAIL_GUIDE_PROMPT, DELIVERABLE_PROMPT];
+  const identity = appIdentityPrompt(args);
+  const rules = [...(identity ? [identity] : []), TOOL_RECOVERY_PROMPT, SKILL_GUARD_PROMPT, DESKTOP_GUIDE_PROMPT, OFFICE_EDIT_PROMPT, MAIL_GUIDE_PROMPT, DELIVERABLE_PROMPT];
   // BROWSER-1: Claude Code claude-in-chrome'u yalnız Anthropic hesabıyla otomatik
   // bağlar; köprüde bu adım kapalı. Aynı sunucu kendi ikilisinde bağımsız stdio MCP
   // olarak var (`claude --claude-in-chrome-mcp`) ve köprüde çalışıyor (canlı test

@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-08
+
+### Fixed
+- Browser tasks: the browser tool set (incl. `get_page_text`, `form_input`, `browser_batch`) loads in one step, `find` is used only for clicking, and a task stops after about 20 steps with its best result. A shop search went from 15+ minutes to 34 seconds.
+- Delivered PDF/Word documents with amounts in English format next to a currency (7,800.00 TL) keep the turn open until they are fixed.
+- In app mode a chat introduces itself with the app's name (`--app-name`), not as a command-line tool.
+- Desktop app chats can approve or refuse steps that need the user's OK (`--permission-prompt-tool stdio`); before, those steps were refused silently.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added
